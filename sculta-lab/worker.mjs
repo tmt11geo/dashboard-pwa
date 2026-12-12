@@ -4,7 +4,7 @@ import { loadSculta } from "./vendor/edge.mjs";
 let engine;
 let model;
 
-self.onmessage = async ({ data: { action, code, view, format } }) => {
+self.onmessage = async ({ data: { action, code, view, format, interactive } }) => {
   try {
     if (action === "generate") {
       model?.free();
@@ -22,9 +22,17 @@ self.onmessage = async ({ data: { action, code, view, format } }) => {
         const parts = Object.keys(result.parts).length;
         if (!parts) throw new Error("Assign geometry to a named part before exporting a model.");
 
-        const bytes = session.exportScenePngBytes(512, view);
         model = session;
-        self.postMessage({ action, bytes, parts }, [bytes.buffer]);
+        let bytes;
+        if (interactive) {
+          try {
+            bytes = session.exportSceneBytes("glb");
+          } catch {
+            interactive = false;
+          }
+        }
+        if (!interactive) bytes = session.exportScenePngBytes(512, view);
+        self.postMessage({ action, bytes, parts, interactive }, [bytes.buffer]);
       } finally {
         if (model !== session) session.free();
       }
