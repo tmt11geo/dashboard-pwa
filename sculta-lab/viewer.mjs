@@ -4,12 +4,7 @@ import {
   PerspectiveCamera, Scene, Sphere, Vector3, WebGLRenderer,
 } from "./vendor/three/preview-0.180.0.mjs";
 
-const directions = {
-  iso: [1, 0.8, 1],
-  top: [0, 1, 0.0001],
-  front: [0, 0, 1],
-  right: [1, 0, 0],
-};
+const homeDirection = new Vector3(1, 0.8, 1).normalize();
 
 export function createViewer(canvas) {
   const renderer = new WebGLRenderer({ canvas, antialias: true });
@@ -43,13 +38,13 @@ export function createViewer(canvas) {
   controls.addEventListener("change", render);
   new ResizeObserver(resize).observe(canvas);
 
-  function orient(view) {
+  function resetView() {
     resize();
     const halfVertical = camera.fov * Math.PI / 360;
     const halfHorizontal = Math.atan(Math.tan(halfVertical) * camera.aspect);
     const distance = 1.12 * bounds.radius / Math.sin(Math.min(halfVertical, halfHorizontal));
     controls.target.copy(bounds.center);
-    camera.position.copy(bounds.center).addScaledVector(new Vector3(...directions[view]).normalize(), distance);
+    camera.position.copy(bounds.center).addScaledVector(homeDirection, distance);
     controls.update();
     render();
   }
@@ -67,8 +62,8 @@ export function createViewer(canvas) {
 
   return {
     clear,
-    orient,
-    async show(bytes, view) {
+    resetView,
+    async show(bytes) {
       const { scene: next } = await new GLTFLoader().parseAsync(bytes.buffer, "");
       clear();
       model = next;
@@ -80,7 +75,7 @@ export function createViewer(canvas) {
       controls.minDistance = bounds.radius * 0.08;
       controls.maxDistance = bounds.radius * 100;
       canvas.hidden = false;
-      orient(view);
+      resetView();
     },
   };
 }

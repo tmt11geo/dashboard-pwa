@@ -4,7 +4,7 @@ import { loadSculta } from "./vendor/edge.mjs";
 let engine;
 let model;
 
-self.onmessage = async ({ data: { action, code, view, format, interactive } }) => {
+self.onmessage = async ({ data: { action, code, format, interactive } }) => {
   try {
     if (action === "generate") {
       model?.free();
@@ -31,7 +31,7 @@ self.onmessage = async ({ data: { action, code, view, format, interactive } }) =
             interactive = false;
           }
         }
-        if (!interactive) bytes = session.exportScenePngBytes(512, view);
+        if (!interactive) bytes = session.exportScenePngBytes(512, "iso");
         self.postMessage({ action, bytes, parts, interactive }, [bytes.buffer]);
       } finally {
         if (model !== session) session.free();
@@ -39,7 +39,7 @@ self.onmessage = async ({ data: { action, code, view, format, interactive } }) =
     }
 
     if (action === "preview") {
-      const bytes = model.exportScenePngBytes(512, view);
+      const bytes = model.exportScenePngBytes(512, "iso");
       self.postMessage({ action, bytes }, [bytes.buffer]);
     }
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 const program = document.querySelector("#program");
 const generate = document.querySelector("#generate");
-const view = document.querySelector("#view");
 const format = document.querySelector("#format");
 const download = document.querySelector("#download");
 const preview = document.querySelector("#preview");
@@ -21,7 +20,6 @@ let viewerUnavailable = false;
 function updateControls() {
   const current = !busy && generatedCode === program.value;
   generate.disabled = busy || !program.value.trim();
-  view.disabled = !current;
   format.disabled = !current;
   download.disabled = !current;
   reset.hidden = canvas.hidden;
@@ -41,10 +39,10 @@ async function onWorkerResult({ data: { action, bytes, parts, format, error, int
     generatedCode = pendingCode;
     if (interactive) {
       try {
-        await viewer.show(bytes, view.value);
+        await viewer.show(bytes);
       } catch {
         viewer.clear();
-        request({ action: "preview", view: view.value }, "Loading image preview…");
+        request({ action: "preview" }, "Loading image preview…");
         return;
       }
     }
@@ -81,7 +79,7 @@ function request(message, description) {
   updateControls();
   try {
     if (!worker) {
-      worker = new Worker(new URL("./worker.mjs?v=2", import.meta.url), { type: "module" });
+      worker = new Worker(new URL("./worker.mjs?v=3", import.meta.url), { type: "module" });
       worker.onmessage = onWorkerResult;
       worker.onerror = () => {
         worker.terminate();
@@ -107,23 +105,16 @@ generate.addEventListener("click", async () => {
 
   if (!viewer && !viewerUnavailable) {
     try {
-      const { createViewer } = await import("./viewer.mjs");
+      const { createViewer } = await import("./viewer.mjs?v=3");
       viewer = createViewer(canvas);
     } catch {
       viewerUnavailable = true;
     }
   }
-  request({ action: "generate", code: pendingCode, view: view.value, interactive: Boolean(viewer) }, "Generating model…");
+  request({ action: "generate", code: pendingCode, interactive: Boolean(viewer) }, "Generating model…");
 });
 program.addEventListener("input", updateControls);
-view.addEventListener("change", () => {
-  if (canvas.hidden) request({ action: "preview", view: view.value }, "Rendering preview…");
-  else viewer.orient(view.value);
-});
-reset.addEventListener("click", () => {
-  view.value = "iso";
-  viewer.orient("iso");
-});
+reset.addEventListener("click", () => viewer.resetView());
 download.addEventListener("click", () => {
   request({ action: "export", format: format.value }, "Preparing download…");
 });
