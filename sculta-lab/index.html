@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07100b">
+  <title>Sculta Lab · Tactical</title>
+  <script type="module" src="./lab.mjs"></script>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #07100b; color: #e2f2e7; }
+    body { margin: 0 auto; max-width: 70rem; padding: 1.25rem; }
+    h1 { margin: .55rem 0; }
+    p { line-height: 1.5; }
+    a { color: #a4efb5; }
+    .workspace { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+    .panel { display: grid; align-content: start; gap: .75rem; padding: 1rem; background: #101c15; border: 1px solid #375747; border-radius: .75rem; }
+    textarea { box-sizing: border-box; width: 100%; min-height: 17rem; resize: vertical; padding: .75rem; font: .9rem/1.5 ui-monospace, monospace; }
+    button, select, textarea { color: inherit; background: #15291e; border: 1px solid #507460; border-radius: .4rem; }
+    button, select { font: inherit; min-height: 2.75rem; padding: .45rem .7rem; }
+    button:not(:disabled) { cursor: pointer; }
+    button:disabled, select:disabled { opacity: .55; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+    .preview { margin: 0; display: grid; place-items: center; aspect-ratio: 1; background: #18251e; overflow: hidden; border-radius: .4rem; }
+    .preview img { width: 100%; height: 100%; object-fit: contain; }
+    #status { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+    footer { margin-block: 1rem; }
+    @media (max-width: 42rem) { .workspace { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="../depth-experimental.html?v=2">← Experimental</a>
+    <h1>Sculta Lab</h1>
+    <p>Write Sculta-Pipe to generate a 3D model on this device.</p>
+  </header>
+  <main class="workspace">
+    <section class="panel" aria-label="Model editor">
+      <label for="program">Sculta-Pipe</label>
+      <textarea id="program" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off">units("mm")
+plate = box(80, 40, 8)
+  | cut(cyl(4, 20), at=[(-25, 0, 0), (25, 0, 0)])
+  | mat("green", color=(0.25, 0.65, 0.42))</textarea>
+      <div class="controls">
+        <button id="generate" type="button">Generate model</button>
+        <a href="https://github.com/wrong-nebula/sculta/blob/c2d1aa94b5be42c4445678d0114efd30eaaed51a/docs/reference/language-and-formats.md" target="_blank" rel="noopener">Language reference</a>
+      </div>
+      <p id="status" role="status">Ready</p>
+    </section>
+    <section class="panel" aria-label="Model preview and export">
+      <div class="controls">
+        <label for="view">Preview view</label>
+        <select id="view" disabled>
+          <option value="iso">Isometric</option>
+          <option value="top">Top</option>
+          <option value="front">Front</option>
+          <option value="right">Right</option>
+        </select>
+      </div>
+      <figure class="preview">
+        <img id="preview" alt="Rendered preview of the generated model" hidden>
+      </figure>
+      <div class="controls">
+        <label for="format">Export format</label>
+        <select id="format" disabled>
+          <option value="glb">GLB</option>
+          <option value="step">STEP</option>
+          <option value="3mf">3MF</option>
+          <option value="stl">STL</option>
+        </select>
+        <button id="download" type="button" disabled>Download model</button>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <a href="https://github.com/wrong-nebula/sculta/tree/c2d1aa94b5be42c4445678d0114efd30eaaed51a">Sculta 0.4.6 source</a>
+    · <a href="./vendor/LICENSE">GPL-3.0-or-later</a>
+  </footer>
+  <noscript>Enable JavaScript to run Sculta Lab.</noscript>
+</body>
+</html>
