@@ -1,7 +1,7 @@
 import {bindPhone,depthGrid,neural} from './vio-camera.mjs'
 import {undistortionMap,remapRGBA} from './depth-calibration-core.js'
 import {BufferIMU,calibrate,prior} from './vio-sync.mjs?v=5'
-import {Tracker} from './vio-track.mjs?v=5'
+import {Tracker} from './vio-track.mjs?v=6'
 import {finite3,norm,sub,zero} from './vio-math.mjs'
 
 const $=id=>document.getElementById('vio-'+id)
@@ -124,18 +124,21 @@ export function createLab(){
  canvas.width=160;canvas.height=120
  function report(){
   const F=tracker.filter,m=tracker.metric,leg=m.legs.filter(l=>l.d>.4).at(-1)
+  const live=m.live?.walk
+  const weights=leg?.weights?.map(w=>Math.round(w*100)).join(' / ')
   status('Gyro '+stats(buffer.g)+' rad/s\nAccel '+stats(buffer.a)+' m/s²\n'+
    (stamp?.source||(record?'Stopped':'Replay'))+' · '+tracker.fused+' fused · '+tracker.lost+' visual gaps · '+F.rejected+' gated · '+
    (tracker.valid?(F.gravity?'gravity set':'hold still for gravity'):'visual only')+
    (record?.full?' · recording full':'')+
    '\nDepth '+tracker.depth.toFixed(2)+' m · '+tracker.smoother.fits+' scale updates · offset '+tracker.offset.toFixed(1)+' ms · '+tracker.revisit.count+' revisits'+
    '\n'+(config.camera||'Estimated intrinsics')+' · '+(record?modelState:'replay')+' · '+tracker.maps+' depth pairs'+
-   '\n'+(tracker.walking?'Walking · '+m.steps+' steps · '+m.distance.toFixed(2)+' m estimated · scale ×'+m.factor.toFixed(2)+' · '+m.history.length+' legs':'Walking correction off')+
+   '\n'+(tracker.walking?(live?'Live estimate':'Walking')+' · '+(m.steps+(live?.steps||0))+' steps · '+(m.distance+(live?.distance||0)).toFixed(2)+' m estimated · '+(live?'preview':'last applied')+' scale ×'+(live?m.live.factor:m.factor).toFixed(2):'Walking correction off')+
    '\nLast leg · inertial '+(leg?.imu==null?'n/a':leg.imu.toFixed(2)+' m')+' · before step correction '+(leg?leg.d.toFixed(2)+' m':'n/a')+
+   (leg?'\nMax IMU gap '+leg.gap.toFixed(0)+' ms · '+(weights?'VIO / steps / integration (%) '+weights:'no scale correction'):'')+
    '\nGravity '+(tracker.path.length?Math.round(100*tracker.path.filter(p=>p.gravity).length/tracker.path.length):0)+'% · accepted '+(tracker.path.length?Math.round(100*tracker.fused/Math.max(1,tracker.total||tracker.path.length)):0)+'%')
   const ready=['g','a'].every(k=>buffer[k].length>=10&&(!active||performance.now()-buffer[k].at(-1).t<500))
   const box=$('health')
-  if(!box)return draw(tracker.path)
+  if(!box)return draw(tracker.metric.preview(tracker.path))
   const good=ready&&tracker.valid&&F.gravity&&tracker.path.slice(-5).some(p=>p.accepted)
   box.style.color=good?'#72efba':'#ffce87'
   box.textContent='VIO 4 · '+(active?(good?'IMU READY':ready?'WAIT · hold still with textured objects in view':'WAIT · IMU missing or starting'):ready?'Recording ended':'Incomplete IMU recording')+
@@ -143,7 +146,7 @@ export function createLab(){
    (!ready?' · Open directly in Chrome and check Site settings → Motion sensors. '+(config.issues||[]).join(' '):'')
   if(tracker.legacyShiftMs)box.textContent+=' · Estimated legacy clock correction'
   else if(config.clock?.shiftMs)box.textContent+=' · Clock aligned'
-  draw(tracker.path)
+  draw(tracker.metric.preview(tracker.path))
  }
  function stop(){
   if(!active)return
@@ -170,7 +173,7 @@ export function createLab(){
   const crop=cal?.profile?.geometry?.crop||{x:0,y:0,width:v.videoWidth,height:v.videoHeight}
   const profile=cal?.profile
   const map=profile?undistortionMap(profile.cameraMatrix,profile.distortion,160,120):null
-  config={algorithm:5,camera:profile?'Calibrated + rectified':'Estimated intrinsics',
+  config={algorithm:6,camera:profile?'Calibrated + rectified':'Estimated intrinsics',
    walking:standalone&&$('walk').checked!==false,stepLength:measured,neural:!!$('neural').checked,angle:0,screenAngle:angle(),trim,offset:Math.max(-200,Math.min(200,Number($('offset').value)||0)),
    depth:Math.min(20,Math.max(.2,Number($('depth').value)||2)),
    K:cal?.intrinsics(160,120)||[130,0,79.5,0,130*crop.width/crop.height*.75,59.5,0,0,1]}
@@ -324,7 +327,7 @@ export function createLab(){
  }
  $('save').onclick=()=>{
   const data={...record,frames:record.frames.map(f=>({...f,image:btoa(String.fromCharCode(...f.image))}))}
-  const link=document.createElement('a');link.download='vio-v5-'+new Date().toISOString().replaceAll(':','-')+'.json'
+  const link=document.createElement('a');link.download='vio-v6-'+new Date().toISOString().replaceAll(':','-')+'.json'
   link.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000)
  }

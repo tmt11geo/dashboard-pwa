@@ -51,3 +51,49 @@ test('October calibration requires matching lens, focus, orientation and dimensi
  settings.zoom=2
  assert.throws(cal.verify)
 })
+
+function segment(){
+ const rows=Array.from({length:40},(_,i)=>({dt:.1,start:[0,0,0],point:{t:(i+1)*100,offset:0,fused:[(i+1)/20,0,0]},turn:0,flow:[1,0,0]}))
+ return {rows,tracker:{buffer:signal(true),filter:{p:[2,0,0]}}}
+}
+test('isolated 160 ms gaps at 25 Hz preserve cadence and reduce integration weight',()=>{
+ function run(gap){
+  const {tracker,rows}=segment(),m=new MetricSession(.6)
+  for(const key of ['a','g'])tracker.buffer[key]=tracker.buffer[key].filter(s=>s.t%40===0&&(!gap||s.t<=2000||s.t>=2160))
+  m.stop(tracker,rows,4000)
+  return m.legs[0]
+ }
+ const full=run(false),leg=run(true)
+ assert.equal(leg.steps,5)
+ assert.equal(leg.gap,160)
+ assert.ok(leg.imu>0&&leg.weights[2]<full.weights[2])
+ assert.ok(Math.abs(leg.weights.reduce((a,b)=>a+b)-1)<1e-9)
+})
+test('cadence survives gyro outages without inventing inertial displacement',()=>{
+ const {tracker,rows}=segment(),m=new MetricSession()
+ tracker.buffer.g=[]
+ m.stop(tracker,rows,4000)
+ assert.equal(m.steps,5)
+ assert.equal(m.legs[0].imu,null)
+ assert.equal(m.factor,1)
+})
+test('long accelerometer gaps preserve supported steps but block whole-leg scaling',()=>{
+ const {tracker,rows}=segment(),m=new MetricSession()
+ tracker.buffer.a=tracker.buffer.a.filter(s=>s.t<2700||s.t>3300)
+ m.stop(tracker,rows,4000)
+ assert.ok(m.steps>=3&&m.steps<5)
+ assert.equal(m.legs[0].imu,null)
+ assert.equal(m.history.length,0)
+})
+test('live preview leaves filter and raw trajectory unchanged and commits only at rest',()=>{
+ const {tracker,rows}=segment(),m=new MetricSession(.6),path=rows.map(r=>r.point)
+ m.update(tracker,rows,4000)
+ assert.ok(m.preview(path).at(-1).fused[0]>2)
+ assert.equal(path.at(-1).fused[0],2)
+ assert.equal(tracker.filter.p[0],2)
+ assert.equal(m.history.length,0)
+ m.stop(tracker,rows,4000)
+ assert.equal(m.preview(path),path)
+ assert.equal(m.history.length,1)
+ assert.equal(m.steps,5)
+})

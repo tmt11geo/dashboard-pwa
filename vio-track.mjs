@@ -1,4 +1,4 @@
-import {MetricSession} from './vio-metric.mjs'
+import {MetricSession} from './vio-metric.mjs?v=6'
 import {add,sub,scale,norm,dot,mv,zero,identity,mul,exp,log,transpose,matrix,solve} from './vio-math.mjs'
 import {Filter} from './vio-filter.mjs?v=4'
 import {mounting,integrate} from './vio-sync.mjs?v=5'
@@ -142,6 +142,7 @@ export class Tracker {
   const leg=this.smoother.rows
   this.smoother.push(this,{dt,dv,flow:accepted?rate:null,start,point,turn},still&&accepted)
   if(this.walking&&still&&accepted&&dt<=.2&&leg.length<=150)this.metric.stop(this,leg,sampleTime)
+  else if(this.walking)this.metric.update(this,this.smoother.rows,sampleTime)
   point.fused=F.p.slice()
   this.path.push(point)
   this.revisit.check(this,frame,matrix(F.q),still&&accepted)
