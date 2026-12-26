@@ -67,7 +67,7 @@ self.onmessage=async({data})=>{
     stage='postprocessing';
     const [height,width]=tensor.dims.slice(-2);
     if(width!==data.width||height!==data.height||tensor.type!=='float32')throw new Error('Unexpected depth model output');
-    const depth=normalizeDepth(tensor.data);
+    const depth=data.vio?tensor.data.slice():normalizeDepth(tensor.data);
     self.postMessage({type:'depth',id:data.id,width,height,inferenceMs,processingMs:performance.now()-start,depth:depth.buffer,pixels:rgba.buffer},[depth.buffer,rgba.buffer]);
    }finally{input.dispose();if(outputs)for(const tensor of Object.values(outputs))tensor.dispose();}
   }

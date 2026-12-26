@@ -27,6 +27,8 @@ if(!('matchView' in (await load('vio-refine').catch(()=>({}))))){
 const round=x=>Math.round(x*1000)/1000
 for(const file of process.argv.slice(2)){
  const data=JSON.parse(readFileSync(file,'utf8'))
+ if(process.env.VIO_FOCAL)for(const i of [0,4])data.config.K[i]*=Number(process.env.VIO_FOCAL)
+ if(process.env.VIO_NO_WALK)data.config.walking=false
  const begin=performance.now(),r=replay(data),elapsed=performance.now()-begin
  const path=r.path.map(p=>({...p,t:(p.t-data.frames[0].t)/1000}))
  function metrics(start,end){
@@ -42,6 +44,6 @@ for(const file of process.argv.slice(2)){
   return {n,aligned,accepted,gravity,gap:round(norm(d)),xzGap:round(Math.hypot(d[0],d[2])),horizontal:round(horizontal),length:round(length)}
  }
  const intervals=JSON.parse(process.env.VIO_WINDOWS||'[]')
- console.log(JSON.stringify({file:basename(file),msPerPair:round(elapsed/path.length),...metrics(0,Infinity),closures:r.revisit?.count,fits:r.smoother?.fits,depth:r.depth,offset:r.offset,windows:intervals.map(([s,e])=>metrics(s,e))}))
+ console.log(JSON.stringify({file:basename(file),msPerPair:round(elapsed/path.length),...metrics(0,Infinity),legs:r.metric?.legs,closures:r.revisit?.count,fits:r.smoother?.fits,depth:r.depth,offset:r.offset,windows:intervals.map(([s,e])=>metrics(s,e))}))
  if(process.env.VIO_OUT)writeFileSync(resolve(process.env.VIO_OUT,basename(file)),JSON.stringify(path),{flag:'wx'})
 }

@@ -12,12 +12,12 @@ export class BufferIMU {
   list.push({t,v})
   while(list.length>5000||list[0].t<t-65000)list.shift()
  }
- sample(list,t,bridge=false){
+ sample(list,t,bridge=false,limit=80){
   let i=0,j=list.length
   while(i<j){const m=(i+j)>>1;if(list[m].t<t)i=m+1;else j=m}
   const a=list[i-1],b=list[i]
   if(!a||!b)return Math.abs((a||b)?.t-t)<=22?(a||b).v:null
-  if(b.t-a.t>80){
+  if(b.t-a.t>limit){
    // Interpolate a single short dropout only when both brackets agree.
    if(!bridge||b.t-a.t>135||norm(sub(a.v,b.v))>(list===this.a?1.2:.35))return null
   }

@@ -1,4 +1,4 @@
-import {createLab} from './vio-lab.mjs?v=4';
+import {createLab} from './vio-lab.mjs?v=5';
 const lab=createLab();
 import {setupReliefFullscreen} from './depth-fullscreen.js?v=1';
 import {createCalibration} from './depth-calibration.js?v=4';
@@ -150,7 +150,7 @@ async function start(scanMode=false){
      if(!scanner?.active)sendFrame(false);
     }else if(data.type==='depth'&&inFlight&&data.id===request){
      emit('info','frame.complete',{id:data.id,width:data.width,height:data.height,inferenceMs:Math.round(data.inferenceMs),processingMs:Math.round(data.processingMs||0),roundTripMs:Math.round(performance.now()-sentAt)});
-     clearTimeout(watchdog);inFlight=false;displayResult(data);if(scanner?.active)scanner.result(data);controls();schedule();
+     clearTimeout(watchdog);inFlight=false;displayResult(data);if(scanner?.active){lab.depth?.(data);scanner.result(data)};controls();schedule();
     }else if(data.type==='error'){emit('error','worker.error',{stage:data.stage,...data.error,message:data.message});fail(data.message||'Depth processing failed.');}
    }catch(error){fail(error.message||'Unable to display depth.');}
   };
