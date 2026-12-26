@@ -117,3 +117,32 @@ test('non-neighbour revisit creates a verified loop and rejects a conflicting ed
  assert.equal(graph.loops,1);assert.equal(graph.edges,5)
  assert.ok(graph.after<graph.before)
 })
+
+test('foreign clock translation preserves intervals, common origin and arrival times',async()=>{
+ const {sensorClock}=await import('../vio-lab.mjs')
+ const config={},out=[],base=54682000
+ const clock=sensorClock(config,(k,t,v,now)=>out.push({k,t,now}))
+ for(let i=0;i<16;i++){
+  const t=1000+i*17
+  clock.read(i%2?'a':'g',base+t,zero(),t+2+i%4)
+ }
+ assert.equal(out.length,16)
+ assert.equal(config.clock.shiftMs,base-2)
+ for(let i=0;i<16;i++)assert.equal(out[i].t,1002+i*17)
+ clock.read('g',base+50000,zero(),1300)
+ assert.equal(config.clock.discontinuity,true)
+ assert.equal(out.length,16)
+})
+test('legacy replay aligns only large consistent shifts and leaves original samples untouched',()=>{
+ const file={format:'vio-preview-1',config:{K,depth:2,angle:0,trim:zero(),offset:0},frames:[],g:[],a:[]}
+ for(let t=0;t<=600;t+=10){
+  file.g.push({t:54682000+t,v:zero()});file.a.push({t:54682000+t,v:[0,0,9.81]})
+  if(t%50===0)file.frames.push({t,g:file.g.length,a:file.a.length,image:Buffer.from(scene).toString('base64')})
+ }
+ const r=replay(file)
+ assert.equal(r.legacyShiftMs,54682000)
+ assert.equal(r.fused,12)
+ assert.equal(file.g[0].t,54682000)
+ file.config.clock={version:1}
+ assert.equal(replay(file).fused,0)
+})

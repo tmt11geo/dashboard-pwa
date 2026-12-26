@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#07100b"><title>Depth Experimental · Tactical</title>
 <link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials"><link rel="icon" href="./tactical.svg"><link rel="apple-touch-icon" href="./tactical-192.png">
 <link rel="stylesheet" href="./camera.css?v=4"><link rel="stylesheet" href="./depth.css?v=6">
-<script type="module" src="./depth-experimental.js?v=2"></script><script defer src="./pwa-register.js?v=35"></script>
+<script type="module" src="./depth-experimental.js?v=3"></script><script defer src="./pwa-register.js?v=35"></script>
 <link rel="stylesheet" href="./depth-fullscreen.css?v=1"><link rel="stylesheet" href="./navigation.css?v=1"></head><body>
 <script>try{document.body.dataset.theme=localStorage.getItem('tactical-theme')==='red'?'red':'green';}catch{}</script>
 <header class="tactical-header"><strong>TACTICAL <span>DEPTH EXPERIMENTAL</span></strong><nav class="tactical-nav" aria-label="Main navigation"><a href="./?v=20">Map</a><a href="./motion.html?v=3">Motion Lab</a><a href="./camera.html?v=9">Camera</a><a href="./depth.html?v=19">Depth</a><a href="./depth-experimental.html?v=2" aria-current="page">Experimental</a></nav></header>
@@ -25,6 +25,7 @@
 <button id="vio-save" disabled>Export test</button><label>Replay test <input type="file" id="vio-open" accept=".json"></label>
 </div>
 <video id="vio-video" playsinline muted hidden style="max-width:100%;max-height:30vh"></video>
+<p id="vio-health" role="status">Wait for IMU READY before moving.</p>
 <p id="vio-status" style="white-space:pre-line">Waiting for camera</p>
 <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
 <div>Visual only<canvas style="display:block;width:100%;background:#08111a" id="vio-visual" width="300" height="240"></canvas><small id="vio-visual-info"></small></div>

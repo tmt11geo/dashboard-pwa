@@ -30,6 +30,53 @@ function draw(path){
   $(key+'-info').textContent='Path '+length.toFixed(2)+' · end gap '+norm(last).toFixed(2)+' · '+(length?(100*norm(last)/length).toFixed(1)+'%':'n/a')
  }
 }
+// Some Android sensor clocks have a different origin from performance.now().
+// Learn one constant translation per shared hardware clock. Retain the original
+// sample intervals. Minimum callback delay gives the closest observed bound.
+export function sensorClock(config,emit){
+ const pending=[]
+ let shift=null,first=0
+ config.clock={version:1,shiftMs:0}
+ function flush(){
+  if(!pending.length)return
+  shift=Math.max(...pending.map(p=>p.t-p.now))
+  config.clock.shiftMs=shift
+  for(const p of pending)emit(p.key,p.t-shift,p.v,p.now)
+  pending.length=0
+ }
+ function read(key,t,v,now){
+  if(!Number.isFinite(t)||!finite3(v))return
+  if(Math.abs(t-now)<5000){emit(key,t,v,now);return}
+  if(shift!==null){
+   if(Math.abs(t-shift-now)<1000)emit(key,t-shift,v,now)
+   else config.clock.discontinuity=true
+   return
+  }
+  if(!pending.length)first=now
+  pending.push({key,t,v,now})
+  if(pending.length>=12||now-first>=350)flush()
+ }
+ return {read,flush}
+}
+
+// Older exports lack callback timestamps. Estimate a coarse translation from
+// the last delivered samples at each frame. Reject inconsistent origins.
+export function legacyClock(file){
+ if(file.config.clock)return 0
+ const deltas=[]
+ for(const f of file.frames){
+  for(const k of ['g','a']){
+   const p=file[k][f[k]-1]
+   if(p&&Number.isFinite(f.t))deltas.push(p.t-f.t)
+  }
+ }
+ if(deltas.length<10)return 0
+ deltas.sort((a,b)=>a-b)
+ const mid=deltas[Math.floor(deltas.length/2)]
+ if(Math.abs(mid)<5000||deltas[Math.floor(.9*deltas.length)]-deltas[Math.floor(.1*deltas.length)]>250)return 0
+ return mid
+}
+
 export function replay(file){
  const {config:c,frames,g,a}=file
  if(file.format!=='vio-preview-1'||!Array.isArray(c?.K)||c.K.length!==9||!c.K.every(Number.isFinite)||
@@ -38,12 +85,15 @@ export function replay(file){
   throw Error('Invalid VIO recording')
  const buffer=new BufferIMU(),tracker=new Tracker(c,buffer)
  for(const list of [g,a])if(!Array.isArray(list)||list.length>5000||list.some((p,i)=>!finite3(p.v)||norm(p.v)>1000||!Number.isFinite(p.t)||(i&&p.t<=list[i-1].t)))throw Error('Invalid IMU samples')
+ const shift=legacyClock(file)
+ tracker.legacyShiftMs=shift
+ const aligned=p=>shift?{...p,t:p.t-shift}:p
  let gi=0,ai=0
  for(const f of frames){
   if(!Number.isFinite(f.t)||f.t<=(tracker.last?.t??-Infinity)||typeof f.image!=='string'||f.image.length!==25600||
     !Number.isInteger(f.g)||!Number.isInteger(f.a)||f.g<gi||f.a<ai||f.g>g.length||f.a>a.length)throw Error('Invalid preview frame')
-  while(gi<f.g)buffer.g.push(g[gi++])
-  while(ai<f.a)buffer.a.push(a[ai++])
+  while(gi<f.g)buffer.g.push(aligned(g[gi++]))
+  while(ai<f.a)buffer.a.push(aligned(a[ai++]))
   const image=Uint8Array.from(atob(f.image),c=>c.charCodeAt(0))
   if(image.length!==19200)throw Error('Invalid preview size')
   tracker.step({...f,image})
@@ -52,7 +102,7 @@ export function replay(file){
 }
 export function createLab(){
  if(!$('enabled'))return {}
- let video,token,raf,sensors=[],tracker,buffer,config,record,stamp,run,lastSaved,trim=zero(),active=false,own=false
+ let clock,video,token,raf,sensors=[],tracker,buffer,config,record,stamp,run,lastSaved,trim=zero(),active=false,own=false
  const status=t=>$('status').textContent=t
  const pool=[]
  function getCrop(){
@@ -69,10 +119,21 @@ export function createLab(){
    (stamp?.source||(record?'Stopped':'Replay'))+' · '+tracker.fused+' fused · '+tracker.lost+' visual gaps · '+F.rejected+' gated · '+
    (tracker.valid?(F.gravity?'gravity set':'hold still for gravity'):'visual only')+
    (record?.full?' · recording full':''))
+  const ready=['g','a'].every(k=>buffer[k].length>=10&&(!active||performance.now()-buffer[k].at(-1).t<500))
+  const box=$('health')
+  if(!box)return draw(tracker.path)
+  const good=ready&&tracker.valid&&tracker.fused>0
+  box.style.color=good?'#72efba':'#ffce87'
+  box.textContent='VIO 3 · '+(active?(good?'IMU READY':ready?'WAIT · checking alignment and visual tracking':'WAIT · IMU missing or starting'):ready?'Recording ended':'Incomplete IMU recording')+
+   ' · Gyro '+buffer.g.length+' · Accel '+buffer.a.length+' · '+Object.values(config.sources||{}).join(' / ')+
+   (!ready?' · Open directly in Chrome and check Site settings → Motion sensors. '+(config.issues||[]).join(' '):'')
+  if(tracker.legacyShiftMs)box.textContent+=' · Estimated legacy clock correction'
+  else if(config.clock?.shiftMs)box.textContent+=' · Clock aligned'
   draw(tracker.path)
  }
  function stop(){
   if(!active)return
+  clock?.flush()
   active=false
   if(token!=null)video.cancelVideoFrameCallback?.(token)
   cancelAnimationFrame(raf)
@@ -97,34 +158,60 @@ export function createLab(){
   record={format:'vio-preview-1',config,g:[],a:[],frames:[]}
   for(const id of ['start','open','enabled','offset','depth','save','fit'])$(id).disabled=true
   $('stop').disabled=false
+  config.sources={};config.issues=[]
+  const policy=document.permissionsPolicy||document.featurePolicy
+  for(const feature of ['accelerometer','gyroscope']){
+   if(policy?.allowsFeature?.(feature)===false)config.issues.push(feature+' blocked by page policy.')
+  }
+  clock=sensorClock(config,(key,t,v,received)=>{
+   const list=buffer[key],prev=list.at(-1)
+   buffer.push(key,t,v)
+   if(list.at(-1)===prev)return
+   list.at(-1).received=received
+   if(!record.full){
+    if(record[key].length>=5000)record.full=true
+    else record[key].push(list.at(-1))
+   }
+  })
+  function accept(key,t,v,source){
+   if(!active||!finite3(v)||!Number.isFinite(t))return
+   if(config.sources[key]&&config.sources[key]!==source)return
+   config.sources[key]=source
+   clock.read(key,t,v,performance.now())
+  }
   for(const [key,Type] of [['g',globalThis.Gyroscope],['a',globalThis.Accelerometer]]){
    try{
+    if(!Type){config.issues.push(key+' API missing.');continue}
     const s=new Type({frequency:60,referenceFrame:'screen'})
     s.onreading=()=>{
-     if(!active||!sensors.includes(s))return
-     const list=buffer[key],prev=list.at(-1)
-     buffer.push(key,s.timestamp,[s.x,s.y,s.z])
-     if(list.at(-1)!==prev&&!record.full){
-      if(record[key].length>=5000)record.full=true
-      else record[key].push(list.at(-1))
-     }
+     if(sensors.includes(s))accept(key,s.timestamp,[s.x,s.y,s.z],'Generic Sensor')
     }
-    s.onerror=()=>status('Sensor unavailable. Continuing with available measurements.')
+    s.onerror=e=>config.issues.push(key+' '+(e.error?.name||'unavailable'))
     sensors.push(s);s.start()
-   }catch{status('Sensor unavailable. Visual fallback enabled.')}
+   }catch(e){config.issues.push(key+' '+e.name)}
   }
+  const began=performance.now()
+  function motion(e){
+   if(!active||performance.now()-began<800||config.screenAngle!==0)return
+   const r=e.rotationRate,a=e.accelerationIncludingGravity
+   if(r&&finite3([r.beta,r.gamma,r.alpha]))accept('g',e.timeStamp,[r.beta,r.gamma,r.alpha].map(x=>x*Math.PI/180),'DeviceMotion')
+   if(a)accept('a',e.timeStamp,[a.x,a.y,a.z],'DeviceMotion')
+  }
+  addEventListener('devicemotion',motion)
+  sensors.push({stop:()=>removeEventListener('devicemotion',motion)})
+  report()
   let last=-Infinity,shown=-Infinity
   const queue=[]
   function consume(now){
    while(queue.length){
     const head=queue[0]
     // A positive clock offset may require sensor samples from a later callback.
-    if(config.offset>0&&head.t+config.offset>(buffer.g.at(-1)?.t??-Infinity)&&
-       now-head.now<config.offset+40&&queue.length<7)break
+    const waiting=['g','a'].some(k=>config.sources[k]&&head.t+config.offset>(buffer[k].at(-1)?.t??-Infinity))
+    if(waiting&&now-head.now<Math.max(0,config.offset)+75&&queue.length<7)break
     const {image,...next}=queue.shift()
     if(stamp?.crop)pool.push(stamp.crop)
     stamp=next
-    const f={t:stamp.t,image,g:record.g.length,a:record.a.length,source:stamp.source}
+    const f={t:stamp.t,received:stamp.now,image,g:record.g.length,a:record.a.length,source:stamp.source}
     tracker.step(f)
     if(!record.full)record.frames.push(f)
     if(record.frames.length>=maxFrames)record.full=true
@@ -136,7 +223,9 @@ export function createLab(){
    if(config.screenAngle!==angle()){stop();status('Orientation changed. Restart the lab.');return}
    schedule()
    consume(now)
-   const t=meta?.captureTime??meta?.presentationTime??now
+   const capture=meta?.captureTime
+   const usable=Number.isFinite(capture)&&Math.abs(capture-now)<5000
+   const t=usable?capture:(meta?.presentationTime??now)
    if(t-last<43||v.readyState<2)return
    last=t
    const held=standalone?null:getCrop()
@@ -147,7 +236,7 @@ export function createLab(){
    }else ctx.drawImage(v,crop.x,crop.y,crop.width,crop.height,0,0,160,120)
    const pixels=ctx.getImageData(0,0,160,120).data,image=new Uint8Array(19200)
    for(let i=0;i<image.length;i++)image[i]=(pixels[4*i]+2*pixels[4*i+1]+pixels[4*i+2])/4
-   queue.push({t,now,image,crop:held,source:meta?.captureTime!=null?'capture':meta?'presentation':'animation estimate'})
+   queue.push({t,now,image,crop:held,source:usable?'capture':meta?'presentation':'animation estimate'})
    consume(now)
   }
   function schedule(){
@@ -157,7 +246,7 @@ export function createLab(){
   schedule()
  }
  function snapshot(save=false){
-  if(!active||own||!stamp||performance.now()-stamp.now>110+Math.max(0,config.offset)||!tracker.valid)return null
+  if(!active||own||!stamp||performance.now()-stamp.now>190+Math.max(0,config.offset)||!tracker.valid)return null
   const F=tracker.filter,t=stamp.t+config.offset
   const data={run,t,segment:tracker.segment,q:tracker.gyroQ.slice(),fusedQ:F.q.slice(),bg:F.bg.slice(),ba:F.ba.slice(),p:F.p.slice(),v:F.v.slice(),
    covariance:F.P.map((r,i)=>r[i]),source:stamp.source,config}
@@ -172,6 +261,9 @@ export function createLab(){
  }
  let ticket=0
  $('start').onclick=async()=>{
+  if(typeof globalThis.DeviceMotionEvent?.requestPermission==='function'){
+   try{await DeviceMotionEvent.requestPermission()}catch{}
+  }
   const id=++ticket,v=$('video')
   $('start').disabled=true
   try{
@@ -180,7 +272,7 @@ export function createLab(){
    v.srcObject=stream;v.hidden=false;await v.play()
    if(id!==ticket||active||document.hidden){stream.getTracks().forEach(t=>t.stop());return}
    start(v,null,true)
-  }catch(e){v.srcObject?.getTracks().forEach(t=>t.stop());v.srcObject=null;status(e.message)}
+  }catch(e){v.srcObject?.getTracks().forEach(t=>t.stop());v.srcObject=null;status(e.name==='NotAllowedError'?'Camera access denied. Open this page directly in Chrome. Check Android Settings → Apps → Chrome → Permissions → Camera and Chrome → Site settings → Camera. Allow this site, then try again.':e.name+' · '+e.message)}
   finally{if(!active)$('start').disabled=false}
  }
  $('stop').onclick=stop
@@ -210,5 +302,5 @@ export function createLab(){
    $('save').disabled=true;$('fit').disabled=false;report()
   }catch(error){status(error.message)}
  }
- return {start,stop,snapshot,time:()=>active&&!own&&stamp&&performance.now()-stamp.now<110+Math.max(0,config.offset)?stamp:null}
+ return {start,stop,snapshot,time:()=>active&&!own&&stamp&&performance.now()-stamp.now<190+Math.max(0,config.offset)?stamp:null}
 }

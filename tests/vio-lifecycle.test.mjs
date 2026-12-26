@@ -14,9 +14,9 @@ test('mocked camera and screen-frame sensors synchronize, stop and fall back',()
  const nodes={},listeners={},sensors=[]
  globalThis.screen={orientation:{angle:90}}
  globalThis.cancelAnimationFrame=()=>{}
- globalThis.addEventListener=()=>{}
+ globalThis.addEventListener=()=>{};globalThis.removeEventListener=()=>{}
  globalThis.document={
-  getElementById:id=>nodes[id]??={},
+  getElementById:id=>nodes[id]??={style:{}},
   addEventListener:(event,fn)=>listeners[event]=fn,
   createElement:()=>({getContext:()=>({
    drawImage(){},getImageData(){return {data:new Uint8Array(160*120*4)}}
