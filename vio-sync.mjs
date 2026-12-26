@@ -12,24 +12,30 @@ export class BufferIMU {
   list.push({t,v})
   while(list.length>5000||list[0].t<t-65000)list.shift()
  }
- sample(list,t){
+ sample(list,t,bridge=false){
   let i=0,j=list.length
   while(i<j){const m=(i+j)>>1;if(list[m].t<t)i=m+1;else j=m}
   const a=list[i-1],b=list[i]
   if(!a||!b)return Math.abs((a||b)?.t-t)<=22?(a||b).v:null
-  if(b.t-a.t>80)return null
+  if(b.t-a.t>80){
+   // Interpolate a single short dropout only when both brackets agree.
+   if(!bridge||b.t-a.t>135||norm(sub(a.v,b.v))>(list===this.a?1.2:.35))return null
+  }
   return add(a.v,scale(sub(b.v,a.v),(t-a.t)/(b.t-a.t)))
  }
- interval(start,end,M=identity){
+ interval(start,end,M=identity,bridge=false){
   if(!(end>start&&end-start<=5000))return null
   const times=[end]
   for(let i=this.g.length-1;i>=0&&this.g[i].t>start;i--)
    if(this.g[i].t<end)times.push(this.g[i].t)
   times.push(start);times.reverse()
+  if(bridge)for(let i=times.length-1;i>0;i--){
+   if(times[i]-times[i-1]>80)times.splice(i,0,(times[i]+times[i-1])/2)
+  }
   const out=[]
   for(let i=1;i<times.length;i++){
-   const t=times[i],u=times[i-1],a=this.sample(this.a,(u+t)/2)
-   const w0=this.sample(this.g,u),w1=this.sample(this.g,t)
+   const t=times[i],u=times[i-1],a=this.sample(this.a,(u+t)/2,bridge)
+   const w0=this.sample(this.g,u,bridge),w1=this.sample(this.g,t,bridge)
    if(!w0||!w1||t-u>80)return null
    out.push({dt:(t-u)/1000,w:mv(M,scale(add(w0,w1),.5)),a:a&&mv(M,a)})
   }

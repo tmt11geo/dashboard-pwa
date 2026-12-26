@@ -1,6 +1,6 @@
 import {add,sub,scale,norm,dot,mv,zero,identity,mul,exp,log,transpose,matrix,solve} from './vio-math.mjs'
-import {Filter} from './vio-filter.mjs'
-import {mounting,integrate} from './vio-sync.mjs'
+import {Filter} from './vio-filter.mjs?v=4'
+import {mounting,integrate} from './vio-sync.mjs?v=4'
 
 // Sparse patch tracks on the 160 x 120 preview. A gyro seed expands search
 // range without changing the visual-only baseline.
@@ -51,47 +51,89 @@ export function fit(points,R=null){
  error/=rows.length
  return error<.009&&norm(state)<.25?{d:state.slice(0,3),v:state.slice(3),error,count:points.length}:null
 }
+import {recoverTracks,LagEstimator,StopSmoother,Revisit} from './vio-refine.mjs'
 export class Tracker {
  constructor({K,angle,trim,offset,depth},buffer){
-  this.K=K;this.M=mounting(angle,trim);this.offset=offset;this.depth=depth
+  this.initialDepth=depth;this.K=K;this.M=mounting(angle,trim);this.offset=offset;this.depth=depth
   this.buffer=buffer;this.filter=new Filter();this.visual=zero();this.R=identity
-  this.gyroQ=[1,0,0,0];this.segment=0;this.pairs=[];this.path=[];this.fused=0;this.lost=0
+  this.gyroQ=[1,0,0,0];this.revisit=new Revisit();this.lag=new LagEstimator(offset);this.smoother=new StopSmoother();this.outage=0;this.segment=0;this.pairs=[];this.path=[];this.total=0;this.fused=0;this.lost=0
  }
  step(frame){
   const last=this.last;this.last=frame
   if(!last)return
+  this.total++
   const dt=(frame.t-last.t)/1000,F=this.filter
-  const samples=dt<.25&&this.buffer.interval(last.t+this.offset,frame.t+this.offset,this.M)
+  const sampleTime=frame.t+this.offset
+  const samples=dt<.25&&this.buffer.interval(this.lastSampleTime??last.t+this.offset,sampleTime,this.M,true)
+  this.lastSampleTime=sampleTime
   const gyro=samples?integrate(samples,F.bg):null
   const before=matrix(F.q)
   const points=dt<.25?tracks(last.image,frame.image,this.K):[]
   const visual=fit(points)
   if(visual){
-   this.visual=add(this.visual,mv(this.R,scale(visual.d,this.depth)))
+   this.visual=add(this.visual,mv(this.R,scale(visual.d,this.initialDepth)))
    this.R=mul(this.R,exp(visual.v))
    this.pairs.push({start:last.t,end:frame.t,v:visual.v})
    if(this.pairs.length>180)this.pairs.shift()
   }else this.lost++
+  const start=F.p.slice()
+  let dv=null,rate=null,still=false,accepted=false,turn=0
   if(!gyro){
-   this.gyroQ=[1,0,0,0];this.segment++;F.window=[];F.still=false;F.v=zero();F.gravity=null
+   this.gyroQ=[1,0,0,0];this.legR=null;this.segment++;F.window=[];F.still=false
+   this.outage+=dt
+   if(this.outage>.25||dt>.18){F.gravity=null;F.v=zero()}
    if(visual){F.p=add(F.p,mv(before,scale(visual.d,this.depth)));F.q=product(F.q,delta(visual.v))}
   }else{
-   // Keep the scanner prior independent of preview visual corrections.
+   turn=norm(log(gyro))
    this.gyroQ=product(this.gyroQ,delta(log(gyro)))
+   const hasAccel=samples.every(s=>s.a)
+
+   let raw=zero()
+   let imuR=this.legR||before
    for(const {w,a,dt} of samples){
-    if(a)F.propagate(w,a,dt)
-    else {F.q=product(F.q,delta(scale(sub(w,F.bg),dt)));F.gravity=null;F.window=[];F.still=false}
+    this.outage=a?0:this.outage+dt
+    if(this.outage>.25)F.gravity=null
+    if(a){
+     raw=add(raw,scale(mv(mul(imuR,exp(scale(w,dt/2))),a),dt))
+     F.propagate(w,a,dt)
+    }
+    else {
+     F.q=product(F.q,delta(scale(sub(w,F.bg),dt)))
+     F.p=add(F.p,scale(F.v,dt));F.window=[];F.still=false
+    }
+    imuR=mul(imuR,exp(scale(w,dt)))
    }
-   const flow=fit(tracks(last.image,frame.image,this.K,gyro),gyro)
+   this.legR=imuR
+   if(hasAccel&&F.gravity)dv=sub(raw,scale(F.gravity,dt))
+   const initial=tracks(last.image,frame.image,this.K,gyro)
+   let flow=fit(initial,gyro),matched=initial
+   if(!flow||turn>.035||initial.length<24){
+    const wide=recoverTracks(last.image,frame.image,this.K,gyro)
+    const refined=fit(wide,gyro)
+    if(refined&&(!flow||wide.length>initial.length)){flow=refined;matched=wide}
+   }
    if(flow){
-    const vel=mv(before,scale(flow.d,this.depth/dt))
-    const sigma=.035+this.depth*(flow.error+.002)/dt*Math.sqrt(35/flow.count)
+    rate=mv(before,scale(flow.d,1/dt))
+    const vel=scale(rate,this.depth)
+    const sigma=.035+this.depth*(flow.error+.002)/dt*Math.sqrt(35/flow.count)+turn*1.6
     const rotation=visual&&norm(sub(visual.v,log(gyro)))<.035?mul(before,exp(visual.v)):null
-    F.observe(vel,rotation,sigma,norm(flow.d)<.0025&&norm(log(gyro))<.002)
-    this.fused++
+    still=F.still&&turn<.006&&norm(flow.d)<.004
+    accepted=F.observe(vel,rotation,sigma,still)
+    if(accepted)this.fused++
+    if(still&&accepted){
+     F.v=zero();F.p=start;this.legR=null
+     const mean=scale(F.window.reduce((s,p)=>add(s,sub(p.a,F.ba)),zero()),1/F.window.length)
+     if(norm(mean)>8)F.gravity=mv(matrix(F.q),scale(mean,9.80665/norm(mean)))
+    }
+    this.offset=this.lag.push(this.buffer,this.M,last.t,frame.t,matched,this.offset)
    }
   }
-  this.path.push({t:frame.t,visual:this.visual.slice(),fused:F.p.slice(),gyro:!!gyro,visualOK:!!visual})
+  const point={t:frame.t,visual:this.visual.slice(),fused:F.p.slice(),gyro:!!gyro,visualOK:!!visual,
+   gravity:!!F.gravity,accepted,still,depth:this.depth,offset:this.offset}
+  this.smoother.push(this,{dt,dv,flow:accepted?rate:null,start,point,turn},still&&accepted)
+  point.fused=F.p.slice()
+  this.path.push(point)
+  this.revisit.check(this,frame,matrix(F.q),still&&accepted)
   if(this.path.length>1800)this.path.shift()
   this.valid=!!gyro
  }

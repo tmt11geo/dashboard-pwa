@@ -37,7 +37,8 @@ export class Filter {
   const avg=k=>scale(this.window.reduce((s,x)=>add(s,x[k]),zero()),1/this.window.length)
   const A=avg('a'),W=avg('w')
   this.still=this.window.reduce((s,x)=>s+x.dt,0)>.35&&Math.abs(norm(A)-9.81)<.35&&
-   this.window.every(x=>norm(x.w)<.035&&norm(sub(x.a,A))<.24)
+   norm(W)<.045&&this.window.every(x=>norm(x.w)<.1&&norm(sub(x.a,A))<.38)&&
+   this.window.reduce((s,x)=>s+norm(sub(x.a,A))**2,0)/this.window.length<.035
   if(this.still&&!this.gravity){
    this.bg=W;this.ba=sub(A,scale(unit(A),9.80665))
    this.gravity=mv(matrix(this.q),sub(A,this.ba))
@@ -67,10 +68,12 @@ export class Filter {
  observe(velocity,rotation,sigma,staticImage){
   if(rotation)this.correct(6,log(mul(transpose(matrix(this.q)),rotation)),.008+sigma*.04)
   if(this.still&&staticImage){
-   this.correct(3,scale(this.v,-1),.012)
-   const {w,a}=this.window.at(-1)
+   const ok=this.correct(3,scale(this.v,-1),.012)
+   const average=k=>scale(this.window.reduce((s,p)=>add(s,p[k]),zero()),1/this.window.length)
+   const w=average('w'),a=average('a')
    this.correct(9,sub(w,this.bg),.004)
    if(this.gravity)this.correct(12,sub(sub(a,mv(transpose(matrix(this.q)),this.gravity)),this.ba),.14)
-  }else if(velocity)this.correct(3,sub(velocity,this.v),sigma)
+   return ok
+  }else if(velocity)return this.correct(3,sub(velocity,this.v),sigma)
  }
 }

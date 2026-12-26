@@ -1,4 +1,4 @@
-import {createLab} from './vio-lab.mjs?v=3';
+import {createLab} from './vio-lab.mjs?v=4';
 const lab=createLab();
 import {setupReliefFullscreen} from './depth-fullscreen.js?v=1';
 import {createCalibration} from './depth-calibration.js?v=4';

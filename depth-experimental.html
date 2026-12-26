@@ -4,7 +4,7 @@
 <meta name="theme-color" content="#07100b"><title>Depth Experimental · Tactical</title>
 <link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials"><link rel="icon" href="./tactical.svg"><link rel="apple-touch-icon" href="./tactical-192.png">
 <link rel="stylesheet" href="./camera.css?v=4"><link rel="stylesheet" href="./depth.css?v=6">
-<script type="module" src="./depth-experimental.js?v=3"></script><script defer src="./pwa-register.js?v=35"></script>
+<script type="module" src="./depth-experimental.js?v=4"></script><script defer src="./pwa-register.js?v=35"></script>
 <link rel="stylesheet" href="./depth-fullscreen.css?v=1"><link rel="stylesheet" href="./navigation.css?v=1"></head><body>
 <script>try{document.body.dataset.theme=localStorage.getItem('tactical-theme')==='red'?'red':'green';}catch{}</script>
 <header class="tactical-header"><strong>TACTICAL <span>DEPTH EXPERIMENTAL</span></strong><nav class="tactical-nav" aria-label="Main navigation"><a href="./?v=20">Map</a><a href="./motion.html?v=3">Motion Lab</a><a href="./camera.html?v=9">Camera</a><a href="./depth.html?v=19">Depth</a><a href="./depth-experimental.html?v=2" aria-current="page">Experimental</a></nav></header>
@@ -14,12 +14,12 @@
 <p class="intro">Experimental calibration and multi-view scanning. For simple camera depth and single-frame relief, <a href="./depth.html?v=18">open Depth</a>.</p>
 <section class="panel" aria-labelledby="experimental-tools-title"><h2 id="experimental-tools-title">Experimental tools</h2><nav class="tactical-nav" aria-label="Experimental tools"><a href="./satellite.html">Satellite</a><a href="./piano.html?v=1">Piano</a><a href="./ripple.html?v=1">Ripple Lab · image water</a><a href="./dashboard.html?v=21">Dashboard</a><a href="./scan.html?v=6">Gather</a><a href="./calibration.html?v=1">Calibration</a><a href="./sculta-lab/">Sculta Lab</a></nav></section>
 <details class="panel" id="vio">
-<summary><strong>VIO Lab · compare visual and inertial tracking</strong></summary>
-<p class="help">Use the rear camera. Hold still for a second, then walk a small loop. The preview assumes a constant scene depth. Distances are estimates. End gap is meaningful only if you return to the start.</p>
+<summary><strong>VIO Lab 4 · visual and inertial tracking</strong></summary>
+<p class="help">Use the rear camera. Hold still for a second, then walk a small loop. Pause at corners for two seconds. Depth can adapt between stops. A repeated view may correct earlier positions. Distances are estimates. End gap is meaningful only if you return to the start.</p>
 <label><input type="checkbox" id="vio-enabled"> Enable IMU during calibrated scans and gathering</label>
 <p class="help">Or start a standalone test below. A recording keeps up to 900 grayscale frames and 5,000 samples per sensor in memory. Exported files contain camera images and motion data.</p>
 <div class="controls">
-<label>Scene depth (m) <input id="vio-depth" type="number" min=".2" max="20" step=".1" value="2"></label>
+<label>Initial depth (m) <input id="vio-depth" type="number" min=".2" max="20" step=".1" value="2"></label>
 <label>Clock offset (ms) <input id="vio-offset" type="number" min="-200" max="200" value="0"></label>
 <button id="vio-start">Start VIO test</button><button id="vio-stop" disabled>Stop VIO</button>
 <button id="vio-save" disabled>Export test</button><label>Replay test <input type="file" id="vio-open" accept=".json"></label>
@@ -29,7 +29,7 @@
 <p id="vio-status" style="white-space:pre-line">Waiting for camera</p>
 <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
 <div>Visual only<canvas style="display:block;width:100%;background:#08111a" id="vio-visual" width="300" height="240"></canvas><small id="vio-visual-info"></small></div>
-<div>Fused / fallback<canvas style="display:block;width:100%;background:#08111a" id="vio-fused" width="300" height="240"></canvas><small id="vio-fused-info"></small></div>
+<div>Fused · v4<canvas style="display:block;width:100%;background:#08111a" id="vio-fused" width="300" height="240"></canvas><small id="vio-fused-info"></small></div>
 </div>
 <p class="help">For calibration, turn in place about several axes at varying speeds, keeping a textured scene in view. Stop, then fit. Settings apply to the next run on this page with the same camera and orientation.</p>
 <button id="vio-fit" disabled>Fit rotation and timing</button>

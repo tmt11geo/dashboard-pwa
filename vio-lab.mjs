@@ -1,5 +1,5 @@
-import {BufferIMU,calibrate,prior} from './vio-sync.mjs'
-import {Tracker} from './vio-track.mjs'
+import {BufferIMU,calibrate,prior} from './vio-sync.mjs?v=4'
+import {Tracker} from './vio-track.mjs?v=4'
 import {finite3,norm,sub,zero} from './vio-math.mjs'
 
 const $=id=>document.getElementById('vio-'+id)
@@ -27,7 +27,7 @@ function draw(path){
    ctx.lineTo(150+110*v[0]/radius,120-110*v[2]/radius)
   }
   ctx.stroke()
-  $(key+'-info').textContent='Path '+length.toFixed(2)+' · end gap '+norm(last).toFixed(2)+' · '+(length?(100*norm(last)/length).toFixed(1)+'%':'n/a')
+  $(key+'-info').textContent='Path '+length.toFixed(2)+' m · end gap '+norm(last).toFixed(2)+' m · '+(length?(100*norm(last)/length).toFixed(1)+'%':'n/a')
  }
 }
 // Some Android sensor clocks have a different origin from performance.now().
@@ -118,13 +118,15 @@ export function createLab(){
   status('Gyro '+stats(buffer.g)+' rad/s\nAccel '+stats(buffer.a)+' m/s²\n'+
    (stamp?.source||(record?'Stopped':'Replay'))+' · '+tracker.fused+' fused · '+tracker.lost+' visual gaps · '+F.rejected+' gated · '+
    (tracker.valid?(F.gravity?'gravity set':'hold still for gravity'):'visual only')+
-   (record?.full?' · recording full':''))
+   (record?.full?' · recording full':'')+
+   '\nDepth '+tracker.depth.toFixed(2)+' m · '+tracker.smoother.fits+' scale updates · offset '+tracker.offset.toFixed(1)+' ms · '+tracker.revisit.count+' revisits'+
+   '\nGravity '+(tracker.path.length?Math.round(100*tracker.path.filter(p=>p.gravity).length/tracker.path.length):0)+'% · accepted '+(tracker.path.length?Math.round(100*tracker.fused/Math.max(1,tracker.total||tracker.path.length)):0)+'%')
   const ready=['g','a'].every(k=>buffer[k].length>=10&&(!active||performance.now()-buffer[k].at(-1).t<500))
   const box=$('health')
   if(!box)return draw(tracker.path)
-  const good=ready&&tracker.valid&&tracker.fused>0
+  const good=ready&&tracker.valid&&F.gravity&&tracker.path.slice(-5).some(p=>p.accepted)
   box.style.color=good?'#72efba':'#ffce87'
-  box.textContent='VIO 3 · '+(active?(good?'IMU READY':ready?'WAIT · checking alignment and visual tracking':'WAIT · IMU missing or starting'):ready?'Recording ended':'Incomplete IMU recording')+
+  box.textContent='VIO 4 · '+(active?(good?'IMU READY':ready?'WAIT · hold still with textured objects in view':'WAIT · IMU missing or starting'):ready?'Recording ended':'Incomplete IMU recording')+
    ' · Gyro '+buffer.g.length+' · Accel '+buffer.a.length+' · '+Object.values(config.sources||{}).join(' / ')+
    (!ready?' · Open directly in Chrome and check Site settings → Motion sensors. '+(config.issues||[]).join(' '):'')
   if(tracker.legacyShiftMs)box.textContent+=' · Estimated legacy clock correction'
@@ -151,7 +153,7 @@ export function createLab(){
   if(!standalone&&!$('enabled').checked)return
   video=v;active=true;own=standalone;run=crypto.randomUUID();lastSaved=null
   const crop=cal?.profile?.geometry?.crop||{x:0,y:0,width:v.videoWidth,height:v.videoHeight}
-  config={angle:0,screenAngle:angle(),trim,offset:Math.max(-200,Math.min(200,Number($('offset').value)||0)),
+  config={algorithm:4,angle:0,screenAngle:angle(),trim,offset:Math.max(-200,Math.min(200,Number($('offset').value)||0)),
    depth:Math.min(20,Math.max(.2,Number($('depth').value)||2)),
    K:cal?.intrinsics(160,120)||[130,0,79.5,0,130*crop.width/crop.height*.75,59.5,0,0,1]}
   buffer=new BufferIMU();tracker=new Tracker(config,buffer)
@@ -206,8 +208,8 @@ export function createLab(){
    while(queue.length){
     const head=queue[0]
     // A positive clock offset may require sensor samples from a later callback.
-    const waiting=['g','a'].some(k=>config.sources[k]&&head.t+config.offset>(buffer[k].at(-1)?.t??-Infinity))
-    if(waiting&&now-head.now<Math.max(0,config.offset)+75&&queue.length<7)break
+    const waiting=['g','a'].some(k=>config.sources[k]&&head.t+tracker.offset>(buffer[k].at(-1)?.t??-Infinity))
+    if(waiting&&now-head.now<Math.max(0,tracker.offset)+75&&queue.length<7)break
     const {image,...next}=queue.shift()
     if(stamp?.crop)pool.push(stamp.crop)
     stamp=next
@@ -246,9 +248,9 @@ export function createLab(){
   schedule()
  }
  function snapshot(save=false){
-  if(!active||own||!stamp||performance.now()-stamp.now>190+Math.max(0,config.offset)||!tracker.valid)return null
-  const F=tracker.filter,t=stamp.t+config.offset
-  const data={run,t,segment:tracker.segment,q:tracker.gyroQ.slice(),fusedQ:F.q.slice(),bg:F.bg.slice(),ba:F.ba.slice(),p:F.p.slice(),v:F.v.slice(),
+  if(!active||own||!stamp||performance.now()-stamp.now>190+Math.max(0,tracker.offset)||!tracker.valid)return null
+  const F=tracker.filter,t=tracker.lastSampleTime??stamp.t+config.offset
+  const data={run,t,lagMs:t-stamp.t,estimatedDepth:tracker.depth,segment:tracker.segment,q:tracker.gyroQ.slice(),fusedQ:F.q.slice(),bg:F.bg.slice(),ba:F.ba.slice(),p:F.p.slice(),v:F.v.slice(),
    covariance:F.P.map((r,i)=>r[i]),source:stamp.source,config}
   if(save){
    const from=lastSaved?.t??t-1000
@@ -286,7 +288,7 @@ export function createLab(){
  }
  $('save').onclick=()=>{
   const data={...record,frames:record.frames.map(f=>({...f,image:btoa(String.fromCharCode(...f.image))}))}
-  const link=document.createElement('a');link.download='vio-preview.json'
+  const link=document.createElement('a');link.download='vio-v4-'+new Date().toISOString().replaceAll(':','-')+'.json'
   link.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}))
   link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000)
  }
@@ -302,5 +304,5 @@ export function createLab(){
    $('save').disabled=true;$('fit').disabled=false;report()
   }catch(error){status(error.message)}
  }
- return {start,stop,snapshot,time:()=>active&&!own&&stamp&&performance.now()-stamp.now<190+Math.max(0,config.offset)?stamp:null}
+ return {start,stop,snapshot,time:()=>active&&!own&&stamp&&performance.now()-stamp.now<190+Math.max(0,tracker.offset)?stamp:null}
 }
