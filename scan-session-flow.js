@@ -1,3 +1,5 @@
+import {transpose} from './vio-math.mjs';
+import {project} from './vio-sync.mjs';
 // Saved captures: normalized coarse patch search seeds fine optical flow.
 // Uniqueness and forward/backward checks retained; pose acceptance is unchanged.
 // Pyramidal Lucas–Kanade with forward/backward consistency, RGB only.
@@ -24,12 +26,15 @@ function track(a,b,x,y,seed={x:0,y:0}){
  }
  return Math.hypot(dx,dy)<=180&&error<.08?{x:x+dx,y:y+dy,error}:null;
 }
-export function trackMatches(reference,current){
+export function trackMatches(reference,current,imu=null){
  reference.pyramid??=pyramid(reference.tracking);current.pyramid??=pyramid(current.tracking);
  const out=[];
  for(const p of reference.features){
+  const predicted=imu&&reference.K?project(reference.K,transpose(imu),p.x,p.y):null;
+  const motion=predicted?{x:(predicted[0]-p.x)*640/reference.width,y:(predicted[1]-p.y)*480/reference.height}:null;
   const x=(p.x+.5)*640/reference.width-.5,y=(p.y+.5)*480/reference.height-.5;
-  const seed=coarse(reference.pyramid[3],current.pyramid[3],x,y);if(!seed)continue;const q=track(reference.pyramid,current.pyramid,x,y,seed);if(!q)continue;const back=track(current.pyramid,reference.pyramid,q.x,q.y,{x:x-q.x,y:y-q.y});if(!back||Math.hypot(back.x-x,back.y-y)>1)continue;
+  let q=motion&&track(reference.pyramid,current.pyramid,x,y,motion);
+  if(!q){const seed=coarse(reference.pyramid[3],current.pyramid[3],x,y);if(!seed)continue;q=track(reference.pyramid,current.pyramid,x,y,seed);}if(!q)continue;const back=track(current.pyramid,reference.pyramid,q.x,q.y,{x:x-q.x,y:y-q.y});if(!back||Math.hypot(back.x-x,back.y-y)>1)continue;
   out.push({a:p,b:{x:(q.x+.5)*current.width/640-.5,y:(q.y+.5)*current.height/480-.5},flowError:q.error});
  }return out;
 }
