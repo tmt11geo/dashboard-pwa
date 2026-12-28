@@ -35,13 +35,17 @@ export function createCalibration({idle,log,onStatus=()=>{}}){
   await track.applyConstraints({advanced:[advanced]});assert(track,video);records=[];captureRecord=null;
   message('Calibrated camera matched · distortion corrected · experimental stitching');buttons();
  }
- function frame(video,track){
-  assert(track,video);const c=profile.geometry.crop;ctx.drawImage(video,c.x,c.y,c.width,c.height,0,0,640,480);
+ function frame(video,track,heldCrop=null){
+  assert(track,video);const c=profile.geometry.crop;if(heldCrop)ctx.drawImage(heldCrop,0,0);else ctx.drawImage(video,c.x,c.y,c.width,c.height,0,0,640,480);
   const raw=ctx.getImageData(0,0,640,480);tracking=remapRGBA(raw.data,map,640,480);out.putImageData(new ImageData(tracking,640,480),0,0);
   captureRecord=records.length<12?{capturedAt:new Date().toISOString(),image:canvas.toDataURL('image/png')}:null;
   return corrected;
  }
- function depth(data){if(captureRecord)captureRecord.depth={width:data.width,height:data.height,raw:Array.from(new Float32Array(data.rawDepth)),K:scaledIntrinsics(profile.cameraMatrix,data.width,data.height),processing:'Undistorted RGB input; affine-relative inverse depth, not metres.'};}
+ function depth(data){if(captureRecord){
+  captureRecord.timestamp=data.capture?.timestamp;
+  captureRecord.clock=data.capture?.clock;
+  captureRecord.imu=data.capture?.imu;
+  captureRecord.depth={width:data.width,height:data.height,raw:Array.from(new Float32Array(data.rawDepth)),K:scaledIntrinsics(profile.cameraMatrix,data.width,data.height),processing:'Undistorted RGB input; affine-relative inverse depth, not metres.'};}}
  function record(result){if(!captureRecord)return;records.push({...captureRecord,alignment:result});captureRecord=null;buttons();}
  $('scan-replay-save').onclick=()=>{
   if(!profile||!records.length||!idle())return;

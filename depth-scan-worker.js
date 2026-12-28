@@ -1,4 +1,4 @@
-import {ScanMap} from './depth-scan-core.js?v=3';
+import {ScanMap} from './depth-scan-core.js?v=11';
 const map=new ScanMap();
 self.onmessage=({data})=>{
  try{

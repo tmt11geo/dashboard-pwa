@@ -1,7 +1,9 @@
+import {createLab} from './vio-lab.mjs?v=6';
+const lab=createLab();
 import {setupReliefFullscreen} from './depth-fullscreen.js?v=1';
-import {createCalibration} from './depth-calibration.js?v=3';
-import {createScanner as createLiveScanner} from './depth-scan.js?v=6';
-import {createScanner as createSessionScanner} from './scan-session.js?v=4';
+import {createCalibration} from './depth-calibration.js?v=4';
+import {createScanner as createLiveScanner} from './depth-scan.js?v=11';
+import {createScanner as createSessionScanner} from './scan-session.js?v=11';
 const createScanner=document.body?.dataset?.workflow==='gather'?createSessionScanner:createLiveScanner;
 import {letterbox} from './depth-tfjs-core.js?v=1';
 import {frameSize,colorizeDepth,makeRelief,rotatePoint} from './depth-core.js?v=1';
@@ -21,7 +23,7 @@ let frames=0,samples=[],delivered=[],lastResult=0,points=[],showRelief=false,yaw
 let lastProgressLog=0;
 const calibration=createCalibration({idle:()=>!running&&!starting,log:emit,onStatus:message=>scanner?.calibrationStatus(message)});
 const scanner=createScanner({
- calibration:()=>calibration,
+ crop:()=>lab.time?.()?.crop,imu:()=>lab.snapshot?.(),calibration:()=>calibration,
  state:()=>({running:running||starting,ready,inFlight,video:ui.video}),
  start:()=>start(true),stop:()=>stop(),capture:()=>sendFrame(true),
  log:emit,
@@ -46,6 +48,7 @@ function controls(){
 }
 function clearTimers(){clearTimeout(timer);clearTimeout(watchdog);clearInterval(ageTimer);clearInterval(cameraGuard);timer=watchdog=ageTimer=cameraGuard=null;}
 function stop(message='Stopped. Camera and model released; the last depth result remains available.'){
+ lab.stop?.();
  if(running||starting||worker||stream)emit('info','stop',{reason:message||'restart/navigation',running,starting,inFlight,frames});
  generation++;running=starting=ready=inFlight=false;paused=false;clearTimers();scanner?.stop();
  if(worker&&ui.backend.value==='tfjs-webgl')emit('info','tfjs.release',{method:'worker termination',note:'Browser owns context destruction; post-termination GPU counters unavailable'});
@@ -70,7 +73,8 @@ function sendFrame(single=false){
  }
  try{
   const tfjs=ui.backend.value==='tfjs-webgl';
-  const source=scanner?.active&&calibration.profile?calibration.frame(ui.video,stream.getVideoTracks()[0]):ui.video;
+  const clock=lab.time?.(), timestamp=clock?.t??performance.now(), imu=lab.snapshot?.(true);
+  const source=scanner?.active&&calibration.profile?calibration.frame(ui.video,stream.getVideoTracks()[0],clock?.crop):ui.video;
   const sourceWidth=source.videoWidth||source.width,sourceHeight=source.videoHeight||source.height;
   const content=tfjs?letterbox(sourceWidth,sourceHeight):null;
   const size=tfjs?{width:224,height:224}:frameSize(ui.video.videoWidth,ui.video.videoHeight,Number(ui.resolution.value));
@@ -81,7 +85,7 @@ function sendFrame(single=false){
   lastVideoTime=ui.video.currentTime;lastFresh=sentAt=performance.now();inFlight=true;request++;controls();
   guard(60000,'Depth inference exceeded 60 seconds.');
   if(frames===0||request%10===0)emit('info','frame.sent',{id:request,...size});
-  worker.postMessage({type:'frame',id:request,...size,content,scan:scanner?.active===true,capture:{timestamp:sentAt,orientation:globalThis.screen?.orientation?.angle??0,sourceWidth:ui.video.videoWidth,sourceHeight:ui.video.videoHeight,content},pixels:pixels.buffer},[pixels.buffer]);return true;
+  worker.postMessage({type:'frame',id:request,...size,content,scan:scanner?.active===true,capture:{timestamp,imu,clock:clock?.source??"draw estimate",orientation:globalThis.screen?.orientation?.angle??0,sourceWidth:ui.video.videoWidth,sourceHeight:ui.video.videoHeight,content},pixels:pixels.buffer},[pixels.buffer]);return true;
  }catch(error){fail(error.message||'Unable to read the camera frame.');}
 }
 function displayResult(data){
@@ -125,7 +129,7 @@ async function start(scanMode=false){
    for(const type of ['mute','unmute'])track.addEventListener(type,()=>{if(mine===generation)emit('warn','camera.track.'+type);});
   }
   await ui.video.play();if(mine!==generation)return;
-  if(scanMode&&calibration.profile){await calibration.bind(media.getVideoTracks()[0],ui.video);if(mine!==generation)return;cameraGuard=setInterval(()=>{try{calibration.assert(media.getVideoTracks()[0],ui.video);}catch(e){fail(e.message);}},250);}
+  if(scanMode&&calibration.profile){await calibration.bind(media.getVideoTracks()[0],ui.video);if(mine!==generation)return;lab.start?.(ui.video,calibration);cameraGuard=setInterval(()=>{try{calibration.assert(media.getVideoTracks()[0],ui.video);}catch(e){fail(e.message);}},250);}
   emit('info','camera.playing',{width:ui.video.videoWidth,height:ui.video.videoHeight,readyState:ui.video.readyState});
   if(document.hidden){stop('Paused because this page is hidden. Tap Start to resume.');return;}
   ui.standby.hidden=true;running=true;starting=false;lastFresh=performance.now();controls();
@@ -146,7 +150,7 @@ async function start(scanMode=false){
      if(!scanner?.active)sendFrame(false);
     }else if(data.type==='depth'&&inFlight&&data.id===request){
      emit('info','frame.complete',{id:data.id,width:data.width,height:data.height,inferenceMs:Math.round(data.inferenceMs),processingMs:Math.round(data.processingMs||0),roundTripMs:Math.round(performance.now()-sentAt)});
-     clearTimeout(watchdog);inFlight=false;displayResult(data);if(scanner?.active)scanner.result(data);controls();schedule();
+     clearTimeout(watchdog);inFlight=false;displayResult(data);if(scanner?.active){lab.depth?.(data);scanner.result(data)};controls();schedule();
     }else if(data.type==='error'){emit('error','worker.error',{stage:data.stage,...data.error,message:data.message});fail(data.message||'Depth processing failed.');}
    }catch(error){fail(error.message||'Unable to display depth.');}
   };

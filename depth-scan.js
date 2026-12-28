@@ -1,6 +1,8 @@
+import {prior,warp} from './vio-sync.mjs';
 import {estimateMovement} from './depth-scan-motion.js?v=2';
-import {CaptureGate,validateScene} from './depth-scan-core.js?v=3';
+import {CaptureGate,validateScene} from './depth-scan-core.js?v=11';
 export function createScanner(hooks){
+ let anchorIMU=null,pendingIMU=null;
  const $=id=>document.getElementById(id);if(!$('scan-start'))return null;
  const gate=new CaptureGate(),canvas=document.createElement('canvas');canvas.width=72;canvas.height=72;
  const ctx=canvas.getContext('2d',{willReadFrequently:true});
@@ -35,10 +37,11 @@ export function createScanner(hooks){
  }
  function sample(){
   const s=hooks.state();if(!active||paused||busy||!s.ready||s.inFlight||document.hidden||s.video.readyState<2)return;
-  ctx.drawImage(s.video,0,0,72,72);const rgba=ctx.getImageData(0,0,72,72).data;
+  ctx.drawImage(hooks.crop?.()||s.video,0,0,72,72);const rgba=ctx.getImageData(0,0,72,72).data;
   const image=new Float32Array(72*72);for(let i=0;i<image.length;i++)image[i]=(rgba[i*4]+rgba[i*4+1]+rgba[i*4+2])/765;
   preview=image;const signal=gate.sample(image,performance.now());
-  const hint=estimateMovement(gate.anchor,image,72,hooks.calibration?.().profile?{minimum:2,maximum:6}:{});movementHint(hint);
+  const R=prior(anchorIMU,hooks.imu?.());
+  const hint=estimateMovement(gate.anchor,R?warp(image,hooks.calibration().intrinsics(72,72),R):image,72,hooks.calibration?.().profile?{minimum:2,maximum:6}:{});movementHint(hint);
   const positioned=hint.state==='first'||hint.state==='ready';
   if(signal.capture&&positioned){busy=true;capturedPreview=preview.slice();movementHint({state:'capture',arrow:'Ⅱ',progress:100,message:'Hold still — capturing'});tell('◷ CAPTURING — wait for green','capture');if(!hooks.capture()){busy=false;gate.complete(performance.now(),preview,false);}}
   else if(performance.now()>=gate.nextAt||hint.state==='back'||hint.state==='lost'){
@@ -50,13 +53,13 @@ export function createScanner(hooks){
   }
  }
  function begin(){
-  epoch++;active=true;paused=false;busy=false;gate.reset();$('scan-overlay').hidden=false;$('scan-camera-controls').hidden=false;
-  worker=new Worker(new URL('./depth-scan-worker.js?v=3',import.meta.url),{type:'module'});
+  anchorIMU=pendingIMU=null;epoch++;active=true;paused=false;busy=false;gate.reset();$('scan-overlay').hidden=false;$('scan-camera-controls').hidden=false;
+  worker=new Worker(new URL('./depth-scan-worker.js?v=11',import.meta.url),{type:'module'});
   const mine=epoch;
   worker.onmessage=({data})=>{
    if(mine!==epoch||!active||data.id!==mine)return;clearTimeout(deadline);deadline=null;busy=false;
    hooks.calibration?.().record({ok:data.ok,code:data.code,diagnostics:data.diagnostics,reason:data.reason});
-   if(data.ok){scene=validateScene(data.scene);hooks.show(scene);if(paused){pendingMoveCue=true;tell('✓ VIEW ADDED — scan paused','paused');}else moveCue();}
+   if(data.ok){anchorIMU=pendingIMU;scene=validateScene(data.scene);hooks.show(scene);if(paused){pendingMoveCue=true;tell('✓ VIEW ADDED — scan paused','paused');}else moveCue();}
    else tell('⚠ NOT ADDED — '+data.reason,'lost');
    gate.complete(performance.now(),capturedPreview,data.ok);
    hooks.log(data.ok?'info':'warn','scan.alignment',{accepted:data.ok,views:scene?.views||0,points:scene?.points.length||0,matches:data.matches,inliers:data.inliers,error:data.error,reprojection:data.reprojection,reason:data.reason,code:data.code,diagnostics:data.diagnostics});
@@ -72,7 +75,8 @@ export function createScanner(hooks){
   busy=true;tell(paused?'Ⅱ PAUSED — current capture may finish':'◷ ALIGNING — wait for green',paused?'paused':'capture');
   deadline=setTimeout(()=>{hooks.stop();tell('Alignment timed out. The accepted scene is retained.','lost');},15000);
   const tracking=hooks.calibration?.().takeTracking?.();
-  worker.postMessage({type:'frame',id:epoch,frame:{tracking:tracking?.buffer,K:hooks.calibration?.().intrinsics(data.width,data.height),width:data.width,height:data.height,raw:data.rawDepth,pixels:data.pixels,orientation:data.capture?.orientation??0,capturedAt:data.capture?.timestamp}},[data.rawDepth,data.pixels,...(tracking?[tracking.buffer]:[])]);
+  pendingIMU=data.capture?.imu;
+  worker.postMessage({type:'frame',id:epoch,frame:{imu:pendingIMU,tracking:tracking?.buffer,K:hooks.calibration?.().intrinsics(data.width,data.height),width:data.width,height:data.height,raw:data.rawDepth,pixels:data.pixels,orientation:data.capture?.orientation??0,capturedAt:data.capture?.timestamp}},[data.rawDepth,data.pixels,...(tracking?[tracking.buffer]:[])]);
  }
  $('scan-start').addEventListener('click',()=>{if(active||scene)return;if(hooks.calibration&&!hooks.calibration().profile){tell('Load your calibration JSON before starting a scan.','hold');return;}hooks.start();});
  $('scan-pause').addEventListener('click',()=>{if(!active)return;paused=!paused;gate.previous=null;gate.stillSince=null;buttons();clearFlash();if(paused){$('scan-movement').hidden=true;tell('Ⅱ PAUSED — current capture may finish','paused');}else if(pendingMoveCue){pendingMoveCue=false;moveCue();}else if(busy)tell('◷ CAPTURING — wait for green','capture');else tell(scene?'→ MOVE NOW — slightly sideways':'Ⅱ HOLD STILL — steady the phone',scene?'move':'hold');});

@@ -1,4 +1,6 @@
-import {trackMatches} from './depth-scan-flow.js?v=1';
+import {prior} from './vio-sync.mjs';
+import {log,mul,transpose,exp,scale} from './vio-math.mjs';
+import {trackMatches} from './depth-scan-flow.js?v=11';
 // Experimental RGB/relative-depth registration. Arbitrary units; no metric SLAM.
 // Rigid orientation: Horn (1987), doi:10.1364/JOSAA.4.000629.
 export const MAX_POINTS=32000, MAX_VIEWS=40;
@@ -89,10 +91,21 @@ export function rotationCompetition(matches,current,reference){
   const count=errors.filter(e=>e<.7).length,med=median(errors);if(!best||count>best.count||(count===best.count&&med<best.error))best={count,error:med,ratio:count/matches.length};
  }return best;
 }
-export function register(reference,current,matcher=trackMatches){
+export function register(reference,current,matcher=trackMatches,fixedShift=null){
+ const result=estimatePose(reference,current,matcher,fixedShift);
+ if(!result.ok&&prior(reference.imu,current.imu)){
+  const fallback=estimatePose({...reference,imu:null},current,matcher,fixedShift);
+  fallback.diagnostics.imuRejected=true;
+  return fallback;
+ }
+ return result;
+}
+function estimatePose(reference,current,matcher,fixedShift){
  const diagnostics={stage:'features',displacementPx:null,rotationOnlyErrorPx:null,rotationDegrees:null,rotationVectorDegrees:null,translationOverDepth:null,translation:null,depthScale:null,inverseDepthShift:null,inlierRatio:null,normalizedError:null,reprojectionPx:null,coverage:null,referenceFeatures:reference.features.length,currentFeatures:current.features.length,matches:0};
  const reject=(code,reason,extra={})=>({ok:false,code,reason,diagnostics:{...diagnostics},...extra});
- const matches=(reference.tracking&&current.tracking?matcher(reference,current):matchFeatures(reference.features,current.features)).filter(m=>point(reference,m.a,reference.shift));
+ const imu=prior(reference.imu,current.imu);
+ const gyroSigma=current.imu?.source==='capture' ? .012 : .03;
+ const matches=(reference.tracking&&current.tracking?matcher(reference,current,imu):matchFeatures(reference.features,current.features)).filter(m=>point(reference,m.a,reference.shift));
  diagnostics.matches=matches.length;diagnostics.coverage=matches.length>0&&coverage(matches,current.width,current.height);
  if(matches.length<16||!diagnostics.coverage)return reject('shared-detail','Not enough shared detail. Return towards the last accepted view.',{matches:matches.length});
  const displacement=median(matches.map(m=>Math.hypot(m.a.x-m.b.x,m.a.y-m.b.y)));
@@ -112,7 +125,7 @@ export function register(reference,current,matcher=trackMatches){
  const depth=median(target.filter(Boolean).map(p=>p[2])),threshold=depth*.035;
  let seed=2197,best=null;
  const random=n=>{seed=(1664525*seed+1013904223)>>>0;return seed%n;};
- const shifts=[-.8,-.6,-.4,-.2,-.1,0,.1,.2,.4,.6,1,0];
+ const shifts=fixedShift!==null?[fixedShift]:[-.8,-.6,-.4,-.2,-.1,0,.1,.2,.4,.6,1,0];
  for(let si=0;si<shifts.length;si++){
   if(si===11&&best){for(const d of [-.075,-.05,-.025,.025,.05,.075])shifts.push(best.shift+d);}
   const shift=shifts[si];
@@ -123,14 +136,57 @@ export function register(reference,current,matcher=trackMatches){
    const inliers=[];let error=0;
    for(let i=0;i<matches.length;i++){if(!source[i])continue;const e=norm(sub(transform(pose,source[i]),target[i]));if(e<threshold){inliers.push(i);error+=e;}}
    if(inliers.length<16)continue;
-   const score=inliers.length-error/threshold*.2;
+   // Bounded inertial loss cannot override low visual support or geometry gates.
+   const deviation=imu?norm(log(mul(transpose(imu),pose.r))):0;
+   const variance=gyroSigma**2;
+   const score=inliers.length-error/threshold*.2-Math.min(3,.5*deviation**2/variance);
    if(!best||score>best.score)best={score,shift,source,inliers,pose};
   }
  }
  diagnostics.inlierRatio=(best?.inliers.length||0)/matches.length;
  if(best){Object.assign(diagnostics,poseDiagnostics(best.pose,depth),{inverseDepthShift:best.shift,normalizedError:median(best.inliers.map(i=>norm(sub(transform(best.pose,best.source[i]),target[i]))/depth))});}
  if(!best||best.inliers.length/matches.length<.6)return reject('depth-consensus','Depth alignment uncertain. Return towards the last accepted view.',{matches:matches.length,inliers:best?.inliers.length||0});
- const pose=fitSimilarity(best.inliers.map(i=>best.source[i]),best.inliers.map(i=>target[i]));
+ let pose=fitSimilarity(best.inliers.map(i=>best.source[i]),best.inliers.map(i=>target[i]));
+ if(imu){
+  const residual=norm(log(mul(transpose(imu),pose.r)));
+  diagnostics.imuRotationErrorRad=residual;
+  if(residual>.12){
+   // A bad prior or sensor alignment must not force a bad visual pose.
+   return reject('prior-disagreement','Inertial prior disagrees with image motion');
+  }
+ }
+ // Local line search between the depth optimum and the gyro orientation.
+ // Refit scale and translation at each angle using the same visual inliers.
+ if(imu&&diagnostics.imuRotationErrorRad<.06){
+  const indices=best.inliers;
+  const center=points=>[0,1,2].map(k=>indices.reduce((s,i)=>s+points[i][k],0)/indices.length);
+  const a=center(best.source),b=center(target);
+  const direction=log(mul(transpose(pose.r),imu));
+  const energy=p=>{
+   let cost=0;
+   for(const i of indices){
+    const x=transform(p,best.source[i]),m=matches[i].a;
+    if(x[2]<=0)return Infinity;
+    const px=Math.hypot(x[0]*rk[0]/x[2]+rk[2]-m.x,rk[5]-x[1]*rk[4]/x[2]-m.y);
+    cost+=(norm(sub(x,target[i]))/(depth*.022))**2+(px/1.8)**2;
+   }
+   return cost/indices.length+.08*(norm(log(mul(transpose(p.r),imu)))/gyroSigma)**2;
+  };
+  const initial=pose;
+  let min=energy(initial);
+  for(const fraction of [.05,.15,.3,.5]){
+   const r=mul(initial.r,exp(scale(direction,fraction)));
+   let top=0,bottom=0;
+   for(const i of indices){
+    const x=sub(best.source[i],a);
+    top+=dot(rotate(r,x),sub(target[i],b));bottom+=dot(x,x);
+   }
+   if(bottom<1e-10)continue;
+   const s=top/bottom,candidate={r,s,t:sub(b,scale(rotate(r,a),s))};
+   const cost=energy(candidate);
+   if(cost<min){pose=candidate;min=cost;diagnostics.imuFraction=fraction;}
+  }
+ }
  const accepted=best.inliers.map(i=>matches[i]);
  const angle=Math.acos(Math.max(-1,Math.min(1,(pose.r[0]+pose.r[4]+pose.r[8]-1)/2)));
  const translation=norm(pose.t)/depth;
